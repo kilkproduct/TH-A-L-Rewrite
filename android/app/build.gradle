@@ -1,0 +1,210 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+
+def repoRootDir = rootProject.file('..')
+def rustWorkspaceManifest = new File(repoRootDir, 'rust/Cargo.toml')
+def hostRustTargetDir = layout.buildDirectory.dir('host-rust-target')
+def isWindowsHost = System.getProperty('os.name', '').toLowerCase().contains('win')
+def hostTouhouToolsExe = isWindowsHost ? 'touhou-tools.exe' : 'touhou-tools'
+def hostCoreSharedLib = isWindowsHost
+    ? 'touhou_rust.dll'
+    : (System.getProperty('os.name', '').toLowerCase().contains('mac') ? 'libtouhou_rust.dylib' : 'libtouhou_rust.so')
+
+android {
+    namespace 'org.touhou.android'
+    compileSdk 36
+    buildToolsVersion '36.0.0'
+    ndkVersion '28.2.13676358'
+
+    defaultConfig {
+        applicationId 'org.touhou.android'
+        minSdk 26
+        targetSdk 35
+        // SemVer versioning: release workflow injects APP_VERSION_NAME (e.g. 1.2.3) and
+        // monotonic APP_VERSION_CODE (MAJOR*10000 + MINOR*100 + PATCH) from the Git tag.
+        def resolvedVersionName = (project.findProperty('appVersionName')
+            ?: System.getenv('APP_VERSION_NAME')
+            ?: '1.1.0').toString().trim()
+        def semverMatch = (resolvedVersionName =~ /^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/)
+        def computedVersionCode = semverMatch.matches()
+            ? (semverMatch.group(1).toInteger() * 10000 + semverMatch.group(2).toInteger() * 100 + semverMatch.group(3).toInteger())
+            : 10100
+        def resolvedVersionCode = (project.findProperty('appVersionCode')
+            ?: System.getenv('APP_VERSION_CODE')
+            ?: computedVersionCode.toString()).toString().trim().toInteger()
+        versionCode resolvedVersionCode
+        versionName resolvedVersionName
+        // Integrated native engines are built and verified for ARM64 in CI.
+        ndk { abiFilters 'arm64-v8a' }
+        externalNativeBuild {
+            cmake {
+                cppFlags '-std=c++17'
+                arguments "-DTOUHOU_TOOLS_BIN=${hostRustTargetDir.get().file("release/${hostTouhouToolsExe}").asFile.absolutePath}"
+            }
+        }
+    }
+    sourceSets {
+        main {
+            jniLibs.srcDirs += [layout.buildDirectory.dir('th08-jniLibs')]
+        }
+    }
+    def stableDebugKeystore = System.getenv('ANDROID_DEBUG_KEYSTORE_FILE')
+    def releaseKeystoreFile = System.getenv('ANDROID_KEYSTORE_FILE')
+    signingConfigs {
+        stableDebug {
+            if (stableDebugKeystore != null && !stableDebugKeystore.trim().isEmpty()) {
+                storeFile file(stableDebugKeystore)
+                storePassword(System.getenv('ANDROID_DEBUG_KEYSTORE_PASSWORD') ?: 'android')
+                keyAlias(System.getenv('ANDROID_DEBUG_KEY_ALIAS') ?: 'touhou-debug')
+                keyPassword(System.getenv('ANDROID_DEBUG_KEY_PASSWORD') ?: 'android')
+                enableV1Signing true
+                enableV2Signing true
+            }
+        }
+        releaseSigning {
+            if (releaseKeystoreFile != null && !releaseKeystoreFile.trim().isEmpty()) {
+                storeFile file(releaseKeystoreFile)
+                storePassword(System.getenv('ANDROID_KEYSTORE_PASSWORD') ?: '')
+                keyAlias(System.getenv('ANDROID_KEY_ALIAS') ?: '')
+                keyPassword(System.getenv('ANDROID_KEY_PASSWORD') ?: '')
+                enableV1Signing true
+                enableV2Signing true
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            // Use the persistent signing keystore whenever CI injects it so debug and
+            // release builds share one signing identity and support in-place updates.
+            if (releaseKeystoreFile != null && !releaseKeystoreFile.trim().isEmpty()) {
+                signingConfig signingConfigs.releaseSigning
+            } else if (stableDebugKeystore != null && !stableDebugKeystore.trim().isEmpty()) {
+                signingConfig signingConfigs.stableDebug
+            }
+        }
+        release {
+            minifyEnabled false
+            if (releaseKeystoreFile != null && !releaseKeystoreFile.trim().isEmpty()) {
+                signingConfig signingConfigs.releaseSigning
+            } else if (stableDebugKeystore != null && !stableDebugKeystore.trim().isEmpty()) {
+                signingConfig signingConfigs.stableDebug
+            }
+        }
+    }
+    applicationVariants.all { variant ->
+        variant.outputs.all { output ->
+            outputFileName = 'TH Android Launcher.apk'
+        }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    kotlinOptions { jvmTarget = '17' }
+    externalNativeBuild { cmake { path file('src/main/cpp/CMakeLists.txt'); version '3.22.1' } }
+    buildFeatures { compose true }
+    lint {
+        abortOnError true
+        checkReleaseBuilds true
+        // org.libsdl.app is upstream SDL glue, repackaged verbatim except for its
+        // package name. Its haptics and Bluetooth HID paths are guarded by the
+        // checks SDL ships, and lint's manifest-permission analysis does not
+        // model them; the app's own code stays under the full rule set.
+        disable 'MissingPermission'
+    }
+    testOptions {
+        unitTests {
+            returnDefaultValues = true
+            // Test output that names the failing assertion and its values, rather
+            // than only "there were failing tests", so CI failures are actionable.
+            all {
+                systemProperty 'touhou.rust.lib', hostRustTargetDir.get().file("release/${hostCoreSharedLib}").asFile.absolutePath
+                testLogging {
+                    events 'failed', 'skipped'
+                    exceptionFormat 'full'
+                }
+            }
+        }
+    }
+}
+
+dependencies {
+    implementation platform('androidx.compose:compose-bom:2025.10.00')
+    implementation 'androidx.activity:activity-compose:1.12.0'
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.ui:ui-tooling-preview'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.material:material-icons-extended'
+    debugImplementation 'androidx.compose.ui:ui-tooling'
+    testImplementation 'junit:junit:4.13.2'
+    // Android's org.json is a stub under unit tests that returns defaults instead
+    // of parsing, so array and object fields could not be tested at all. This
+    // supplies the real implementation with the same API.
+    testImplementation 'org.json:json:20240303'
+}
+
+def th08UpstreamDir = file('src/main/rust/th08-upstream')
+def th08StageDir = layout.buildDirectory.dir('th08-rust-src')
+def th08TargetDir = layout.buildDirectory.dir('th08-cargo-target')
+def rustCoreTargetDir = layout.buildDirectory.dir('rust-core-cargo-target')
+def th08JniLibsDir = layout.buildDirectory.dir('th08-jniLibs')
+
+def buildHostRustWorkspace = tasks.register('buildHostRustWorkspace', Exec) {
+    description = 'Build host touhou-tools CLI and host libtouhou_rust shared library for CMake codegen and JVM unit tests.'
+    inputs.file(rustWorkspaceManifest)
+    inputs.dir(new File(repoRootDir, 'rust/touhou-cp932/src'))
+    inputs.dir(new File(repoRootDir, 'rust/launcher-core/src'))
+    inputs.dir(new File(repoRootDir, 'rust/touhou-tools/src'))
+    outputs.file(hostRustTargetDir.map { it.file("release/${hostTouhouToolsExe}") })
+    outputs.file(hostRustTargetDir.map { it.file("release/${hostCoreSharedLib}") })
+    commandLine(
+        'cargo',
+        'build',
+        '--manifest-path', rustWorkspaceManifest.absolutePath,
+        '--workspace',
+        '--release',
+        '--target-dir', hostRustTargetDir.get().asFile.absolutePath
+    )
+}
+
+def buildTh08Native = tasks.register('buildTh08Native', Exec) {
+    description = 'Stage, patch, and cross-compile libtouhou_rust.so + libth08.so (arm64-v8a) via touhou-tools.'
+    dependsOn(buildHostRustWorkspace)
+    inputs.file(rustWorkspaceManifest)
+    inputs.dir(new File(repoRootDir, 'rust/touhou-cp932/src'))
+    inputs.dir(new File(repoRootDir, 'rust/launcher-core/src'))
+    inputs.file(new File(th08UpstreamDir, 'Cargo.toml'))
+    inputs.file(new File(th08UpstreamDir, 'Cargo.lock'))
+    outputs.file(th08JniLibsDir.map { it.file('arm64-v8a/libtouhou_rust.so') })
+    outputs.file(th08JniLibsDir.map { it.file('arm64-v8a/libth08.so') })
+    doFirst {
+        def toolsBin = hostRustTargetDir.get().file("release/${hostTouhouToolsExe}").asFile
+        commandLine(
+            toolsBin.absolutePath,
+            'build-android-rust',
+            '--repo-root', repoRootDir.absolutePath,
+            '--src', th08UpstreamDir.absolutePath,
+            '--stage-dir', th08StageDir.get().asFile.absolutePath,
+            '--target-dir', th08TargetDir.get().asFile.absolutePath,
+            '--core-target-dir', rustCoreTargetDir.get().asFile.absolutePath,
+            '--out-dir', th08JniLibsDir.get().asFile.absolutePath,
+            '--ndk', android.ndkDirectory.absolutePath,
+            '--min-sdk', "${android.defaultConfig.minSdk}",
+            '--profile', 'release'
+        )
+    }
+}
+
+tasks.withType(Test).configureEach {
+    dependsOn(buildHostRustWorkspace)
+}
+
+tasks.matching {
+    (it.name.startsWith('configureCMake') || it.name.startsWith('buildCMake'))
+}.configureEach {
+    dependsOn(buildHostRustWorkspace)
+}
+
+tasks.matching { it.name.startsWith('merge') && it.name.endsWith('JniLibFolders') }.configureEach {
+    dependsOn(buildTh08Native)
+}

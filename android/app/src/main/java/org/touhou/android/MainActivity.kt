@@ -1,0 +1,1533 @@
+package org.touhou.android
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.graphics.Color as AndroidColor
+import android.net.Uri
+import android.os.Bundle
+import android.provider.OpenableColumns
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import java.io.File
+import java.lang.ref.WeakReference
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+
+/**
+ * Kotlin/Compose owns launcher and Android coordination; the native engine
+ * owns game execution.
+ *
+ * Visual direction: a dark, poster-led streaming-library layout. Title cards
+ * are large artwork tiles with the artwork carrying the title; per-title
+ * controls (import, play, state) only appear after the user opens a title.
+ */
+class MainActivity : ComponentActivity() {
+    private var pendingGame: String? = null
+
+    /** Observable so the title page can show progress while a copy runs. */
+    private var importingGame by mutableStateOf<String?>(null)
+    /** Set while a folder pick is outstanding. */
+    private lateinit var folderPicker: ActivityResultLauncher<Uri?>
+    /**
+     * Where a picked font is headed: a title id, or null for the app-wide install
+     * the first-launch screen performs before any game exists.
+     */
+    private var pendingFontGame: String? = null
+    /** True while the pick is the first-launch screen's, which installs app-wide. */
+    private var pendingFontIsSetup = false
+    private lateinit var fontPicker: ActivityResultLauncher<Array<String>>
+    /** Folder picker for "look in a folder" on the font screen. */
+    private lateinit var fontFolderPicker: ActivityResultLauncher<Uri?>
+    private lateinit var fontPermissionRequest: ActivityResultLauncher<Array<String>>
+    private lateinit var installPermissionLauncher: ActivityResultLauncher<Intent>
+    private var updateCoordinator: AppUpdateCoordinator? = null
+    private var updateState by mutableStateOf<UpdateUiState>(UpdateUiState.Idle)
+    private var pendingInstallApkPath: String? = null
+    private var pendingInstallRelease: UpdateRelease? = null
+    private var installedVersionName: String = "1.1.0"
+
+    /** Whether the app-level font is in place; the first-launch screen depends on it. */
+    private var appFontInstalled by mutableStateOf(false)
+    /** The first-launch screen is shown until it is finished or dismissed. */
+    private var fontSetupVisible by mutableStateOf(false)
+    /** Latest storage search, or null before one has run. */
+    private var fontScan by mutableStateOf<DeviceFontScan.Result?>(null)
+    /** True while a storage search is running. */
+    private var scanningForFont by mutableStateOf(false)
+    /** Set when the player chose to continue without the font. */
+    private var fontSetupDismissed by mutableStateOf(false)
+    /** Why the last install attempt on the first-launch screen failed. */
+    private var fontSetupError by mutableStateOf<String?>(null)
+    /** Whether this build actually contains the bundled font. */
+    private var bundledFontAvailable by mutableStateOf(false)
+    /**
+     * Set when the launcher has a message the player must not miss — a game that
+     * would not start, or a crash. The library is shown instead of an open title
+     * page while it is set, because a reason buried behind a page is a reason not
+     * seen.
+     */
+    private var showMessageOverTitle by mutableStateOf(false)
+
+    private var th06Installed by mutableStateOf(false)
+    private var th07Installed by mutableStateOf(false)
+    private var th08Installed by mutableStateOf(false)
+    private var th09Installed by mutableStateOf(false)
+    private var th10Installed by mutableStateOf(false)
+    private var th11Installed by mutableStateOf(false)
+    private var th12Installed by mutableStateOf(false)
+    private var th13Installed by mutableStateOf(false)
+    private var th14Installed by mutableStateOf(false)
+    private var th15Installed by mutableStateOf(false)
+    private var th16Installed by mutableStateOf(false)
+    private var th17Installed by mutableStateOf(false)
+    private var th18Installed by mutableStateOf(false)
+    private var th19Installed by mutableStateOf(false)
+    private var th20Installed by mutableStateOf(false)
+    /** Whether the font each engine draws its text with is in place. */
+    private var th06FontInstalled by mutableStateOf(false)
+    private var th07FontInstalled by mutableStateOf(false)
+    private var th08FontInstalled by mutableStateOf(false)
+    private var th09FontInstalled by mutableStateOf(false)
+    private var th10FontInstalled by mutableStateOf(false)
+    private var th11FontInstalled by mutableStateOf(false)
+    private var th12FontInstalled by mutableStateOf(false)
+    private var th13FontInstalled by mutableStateOf(false)
+    private var th14FontInstalled by mutableStateOf(false)
+    private var th15FontInstalled by mutableStateOf(false)
+    private var th16FontInstalled by mutableStateOf(false)
+    private var th17FontInstalled by mutableStateOf(false)
+    private var th18FontInstalled by mutableStateOf(false)
+    private var th19FontInstalled by mutableStateOf(false)
+    private var th20FontInstalled by mutableStateOf(false)
+    private var th06Patched by mutableStateOf(false)
+    private var th07Patched by mutableStateOf(false)
+    private var th08Patched by mutableStateOf(false)
+    private var th09Patched by mutableStateOf(false)
+    private var th10Patched by mutableStateOf(false)
+    private var th11Patched by mutableStateOf(false)
+    private var th12Patched by mutableStateOf(false)
+    private var th13Patched by mutableStateOf(false)
+    private var th14Patched by mutableStateOf(false)
+    private var th15Patched by mutableStateOf(false)
+    private var th16Patched by mutableStateOf(false)
+    private var th17Patched by mutableStateOf(false)
+    private var th18Patched by mutableStateOf(false)
+    private var th19Patched by mutableStateOf(false)
+    private var th20Patched by mutableStateOf(false)
+    /** Set while a translation is being downloaded and written. */
+    private var translatingGame by mutableStateOf<String?>(null)
+    private var announcement by mutableStateOf(STARTER_ANNOUNCEMENT)
+    private var darkTheme by mutableStateOf(true)
+    /** Which side the in-game buttons go on. Read by Th06GameActivity. */
+    private var leftHanded by mutableStateOf(false)
+    /**
+     * Set once a launch failed, so the message can be copied.
+     *
+     * Kept separately from [announcement] because the crash note and the intent
+     * extras are consumed as they are read: rebuilding the report later would find
+     * nothing to rebuild it from. Null while the current message is not a failure.
+     */
+    private var launchReport by mutableStateOf<String?>(null)
+
+    /**
+     * Which title the current message is about, or null for a message about the app.
+     *
+     * A failure belongs to one game. Showing it on the library and on every title page
+     * meant a player who opened the other game was told about a crash in a game they were
+     * not running, and offered a log for it. Constrained: the message appears on the
+     * library card of the title it happened to, and on that title's page, and nowhere else.
+     */
+    private var messageGame by mutableStateOf<String?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        installCrashHandler()
+        pendingGame = savedInstanceState?.getString(STATE_PENDING_GAME)
+        importingGame = activeImport
+        // One folder, one pick. A real install already has the archives, music
+        // and font together, so asking for them one at a time was friction with
+        // no benefit. The picker grants read access to the tree for this session
+        // only; nothing is retained after the copy.
+        folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+            if (tree == null) {
+                pendingGame = null
+                importingGame = null
+                return@registerForActivityResult
+            }
+            importFolder(tree)
+        }
+        // The font is one file which both engines open by name, so it is picked
+        // with the same file picker rather than by importing a game folder again.
+        // No MIME filter: Android reports .ttc as often nothing at all as it does
+        // font/*, and a filter would hide the very file being asked for.
+        fontPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            val game = pendingFontGame
+            val isSetup = pendingFontIsSetup
+            pendingFontGame = null
+            pendingFontIsSetup = false
+            if (uri == null) return@registerForActivityResult
+            if (isSetup) installFontForSetup(uri) else if (game != null) installFont(uri, game)
+        }
+        // The route that works on every Android version: the grant covers
+        // everything below the chosen folder, which shared storage does not on
+        // Android 13 and later.
+        fontFolderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+            if (tree == null) return@registerForActivityResult
+            scanFolderForFont(tree)
+        }
+        fontPermissionRequest = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            // Whatever was answered, run the search again: a refusal changes what
+            // the search can see, and the screen must say which answer it got.
+            startFontScan()
+        }
+        installPermissionLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            val apkPath = pendingInstallApkPath
+            val release = pendingInstallRelease
+            if (apkPath != null && release != null && UpdateInstallHandoff.canRequestPackageInstalls(this)) {
+                launchVerifiedApkInstaller(release, apkPath)
+            }
+        }
+        val preferences = getSharedPreferences(PREFERENCES, MODE_PRIVATE)
+        darkTheme = preferences.getBoolean(DARK_THEME, true)
+        leftHanded = TouchPreferences.isLeftHanded(preferences.getString(TouchPreferences.HANDEDNESS, null))
+        fontSetupDismissed = preferences.getBoolean(FONT_SETUP_DISMISSED, false)
+        bundledFontAvailable = BundledFont.isAvailable(assets)
+        initAppUpdater(preferences)
+        listener = WeakReference(this)
+        refreshGameStates()
+        backfillFonts()
+        // No first-launch gate any more. The app ships a font, so a game always has
+        // one to draw with, and MS Gothic -- which cannot be redistributed -- is a
+        // preference rather than a requirement. The screen is still reachable from
+        // a title's page for a player who wants the original face.
+        //
+        // It is only forced when there is genuinely nothing to draw with: a build
+        // without the bundled font. That cannot happen in a release, but a first
+        // screen that silently assumed it did would be the wrong way to find out.
+        if (needsFontSetup() && !fontSetupDismissed) {
+            beginFontSetup()
+        }
+        enableEdgeToEdge(
+            statusBarStyle = if (darkTheme) {
+                SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+            },
+            navigationBarStyle = if (darkTheme) {
+                SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+            },
+        )
+        setContent {
+            LaunchedEffect(darkTheme) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (darkTheme) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (darkTheme) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    },
+                )
+            }
+            TouhouTheme(darkTheme = darkTheme) {
+                TouhouApp(
+                    th06Installed = th06Installed,
+                    th07Installed = th07Installed,
+                    th08Installed = th08Installed,
+                    th09Installed = th09Installed,
+                    th10Installed = th10Installed,
+                    th11Installed = th11Installed,
+                    th12Installed = th12Installed,
+                    th13Installed = th13Installed,
+                    th14Installed = th14Installed,
+                    th15Installed = th15Installed,
+                    th16Installed = th16Installed,
+                    th17Installed = th17Installed,
+                    th18Installed = th18Installed,
+                    th19Installed = th19Installed,
+                    th20Installed = th20Installed,
+                    th06FontInstalled = th06FontInstalled,
+                    th07FontInstalled = th07FontInstalled,
+                    th08FontInstalled = th08FontInstalled,
+                    th09FontInstalled = th09FontInstalled,
+                    th10FontInstalled = th10FontInstalled,
+                    th11FontInstalled = th11FontInstalled,
+                    th12FontInstalled = th12FontInstalled,
+                    th13FontInstalled = th13FontInstalled,
+                    th14FontInstalled = th14FontInstalled,
+                    th15FontInstalled = th15FontInstalled,
+                    th16FontInstalled = th16FontInstalled,
+                    th17FontInstalled = th17FontInstalled,
+                    th18FontInstalled = th18FontInstalled,
+                    th19FontInstalled = th19FontInstalled,
+                    th20FontInstalled = th20FontInstalled,
+                    th06Patched = th06Patched,
+                    th07Patched = th07Patched,
+                    th08Patched = th08Patched,
+                    th09Patched = th09Patched,
+                    th10Patched = th10Patched,
+                    th11Patched = th11Patched,
+                    th12Patched = th12Patched,
+                    th13Patched = th13Patched,
+                    th14Patched = th14Patched,
+                    th15Patched = th15Patched,
+                    th16Patched = th16Patched,
+                    th17Patched = th17Patched,
+                    th18Patched = th18Patched,
+                    th19Patched = th19Patched,
+                    th20Patched = th20Patched,
+                    importingGame = importingGame,
+                    translatingGame = translatingGame,
+                    announcement = announcement,
+                    darkTheme = darkTheme,
+                    onDarkThemeChanged = { enabled ->
+                        darkTheme = enabled
+                        preferences.edit().putBoolean(DARK_THEME, enabled).apply()
+                    },
+                    leftHanded = leftHanded,
+                    onLeftHandedChanged = { left ->
+                        leftHanded = left
+                        preferences.edit()
+                            .putString(TouchPreferences.HANDEDNESS, TouchPreferences.valueFor(left))
+                            .apply()
+                    },
+                    onImport = ::requestImport,
+                    onPlay = ::launchGame,
+                    onTranslate = ::installTranslation,
+                    onInstallFont = ::requestFont,
+                    showMessageOverTitle = showMessageOverTitle,
+                    messageGame = messageGame,
+                    onMessageSeen = { showMessageOverTitle = false },
+                    currentReport = launchReport,
+                    onCopyLog = { copyLaunchReport() },
+                    onClearLog = { clearLaunchReport() },
+                    fontSetup = fontSetupState,
+                    onSetupPermission = ::requestFontStoragePermission,
+                    onSetupPickFolder = ::requestFontFolderScan,
+                    onSetupPickFile = ::requestFontForSetup,
+                    onSetupInstallFound = ::installFoundFont,
+                    onSetupSkip = ::dismissFontSetup,
+                    installedVersionName = installedVersionName,
+                    updateState = updateState,
+                    onCheckForUpdates = { updateCoordinator?.checkForUpdates(manual = true) },
+                    onStartUpdateDownload = { release -> updateCoordinator?.startDownload(release) },
+                    onPostponeUpdate = { release -> updateCoordinator?.postpone(release) },
+                    onCancelUpdateDownload = { updateCoordinator?.cancelDownload() },
+                    onRequestInstallPermission = ::requestInstallUnknownAppsPermission,
+                    onLaunchUpdateInstaller = ::launchVerifiedApkInstaller,
+                    onDismissUpdateDialog = { updateState = UpdateUiState.Idle }
+                )
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun initAppUpdater(preferences: android.content.SharedPreferences) {
+        val pkgInfo = runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageInfo(
+                    packageName,
+                    android.content.pm.PackageManager.PackageInfoFlags.of(0L),
+                )
+            } else {
+                packageManager.getPackageInfo(packageName, 0)
+            }
+        }.getOrNull()
+        val versionName = pkgInfo?.versionName?.takeIf { it.isNotBlank() } ?: "1.1.0"
+        val versionCode = if (pkgInfo != null) {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                pkgInfo.longVersionCode
+            } else {
+                pkgInfo.versionCode.toLong()
+            }
+        } else {
+            10100L
+        }
+        installedVersionName = versionName
+        val policy = UpdateCheckPolicy(SharedPrefsUpdateStore(preferences))
+        val coordinator = AppUpdateCoordinator(
+            context = applicationContext,
+            installedVersionName = versionName,
+            installedVersionCode = versionCode,
+            policy = policy,
+            onStateChanged = { next ->
+                runOnUiThread {
+                    if (!isDestroyed && !isFinishing) {
+                        updateState = next
+                        if (next is UpdateUiState.ReadyToInstall) {
+                            launchVerifiedApkInstaller(next.release, next.verifiedApkPath)
+                        }
+                    }
+                }
+            },
+        )
+        updateCoordinator = coordinator
+        // Asynchronous, non-blocking startup check (24h cached, silent on network failure).
+        coordinator.checkForUpdates(manual = false)
+    }
+
+    private fun requestInstallUnknownAppsPermission(release: UpdateRelease, verifiedApkPath: String) {
+        pendingInstallRelease = release
+        pendingInstallApkPath = verifiedApkPath
+        runCatching {
+            installPermissionLauncher.launch(UpdateInstallHandoff.buildUnknownSourcesIntent(packageName))
+        }.onFailure {
+            updateState = UpdateUiState.Failed(
+                "Could not open Android's Install Unknown Apps setting.",
+                release = release,
+            )
+        }
+    }
+
+    private fun launchVerifiedApkInstaller(release: UpdateRelease, verifiedApkPath: String) {
+        val apkFile = File(verifiedApkPath)
+        if (!apkFile.isFile) {
+            updateState = UpdateUiState.Failed(
+                "Verified update file is no longer available. Please download again.",
+                release = release,
+            )
+            return
+        }
+        pendingInstallRelease = null
+        pendingInstallApkPath = null
+        runCatching {
+            val uri = UpdateInstallHandoff.contentUriForApk(this, apkFile)
+            startActivity(UpdateInstallHandoff.buildInstallIntent(uri))
+            updateState = UpdateUiState.Idle
+        }.onFailure { err ->
+            updateState = UpdateUiState.Failed(
+                "Could not open Android's package installer: ${err.message ?: "unknown error"}.",
+                release = release,
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        showLaunchFailure(intent)
+    }
+
+    /**
+     * Shows a note left by a native crash, then clears it.
+     *
+     * Runs before the installed-state refresh so a crash on the way into a game
+     * still leaves the card describing what is on disk, not what the failed
+     * launch tried to do.
+     */
+    private fun reportCrashNote() {
+        val root = File(filesDir, TH06_SAVE_DIRECTORY)
+        // Read before consume(), which deletes the marker along with the note.
+        val sessionNeverEnded = LaunchCrashNote.sessionWasStarting(root)
+        val note = LaunchCrashNote.consume(root)
+        if (note == null) {
+            if (!sessionNeverEnded || launchReport != null) return
+            val stored = LaunchReport.last(filesDir) ?: return
+            launchReport = stored
+            return
+        }
+        val reason = LaunchCrashNote.describe(note)
+        // The note is already deleted by consume(), so the report is the only copy
+        // left: built now, kept on disk, and shown in Settings -> Error logs.
+        publishLaunchReport(title = "TH06", reason = reason, crashNote = note)
+    }
+
+    /**
+     * Builds the copyable report for a failed launch, and remembers it.
+     *
+     * Called at the moment of failure rather than when the button is pressed,
+     * because everything it reads is one-shot: the crash note is deleted as it is
+     * read, and the log is written by an engine that is no longer running.
+     */
+    private fun publishLaunchReport(title: String, reason: String, crashNote: String?, extraLog: File? = null) {
+        // Captured here: the worker may run after the activity is gone, and reading
+        // these from it then would be reaching into a dead instance.
+        val storage = filesDir
+        val saveRoot = File(storage, "saves/${title.lowercase()}")
+        val dataRoot = File(storage, "games/${title.lowercase()}")
+        val version = appVersion()
+        val platform = platformSummary()
+        worker.submit {
+            // Composed here rather than on the main thread because it reads the
+            // engine's log, which can be large; the message on screen does not wait
+            // for it.
+            val report = LaunchReport.compose(
+                title = title,
+                reason = reason,
+                crashNote = crashNote,
+                appVersion = version,
+                platform = platform,
+                dataDirectory = dataRoot,
+                saveDirectory = saveRoot,
+                logs = LaunchReport.logsFor(saveRoot, extraLog)
+            )
+            runCatching { LaunchReport.store(storage, report) }
+            publish { launchReport = report }
+        }
+    }
+
+    /**
+     * Records a crash that no other path sees, so the next start can report it.
+     *
+     * The native handler covers signals inside the engine. A managed exception —
+     * a JNI bridge that throws, a library that fails to load — kills the process
+     * without `onDestroy` and without a signal this app handles, and before this
+     * existed it left nothing behind at all: exactly the "it just closes" report.
+     *
+     * Deliberately narrow: the report keeps the exception's own text and the stack
+     * frames, and then the previous handler runs. Nothing here changes whether the
+     * app crashes, only whether anyone can find out why.
+     */
+    private fun installCrashHandler() {
+        val existing = Thread.getDefaultUncaughtExceptionHandler()
+        if (existing is CrashHandler) return
+        val filesRoot = filesDir
+        val version = appVersion()
+        val platform = platformSummary()
+        Thread.setDefaultUncaughtExceptionHandler(CrashHandler(existing, filesRoot, version, platform))
+    }
+
+    private class CrashHandler(
+        private val previous: Thread.UncaughtExceptionHandler?,
+        private val filesDir: File,
+        private val appVersion: String,
+        private val platform: String
+    ) : Thread.UncaughtExceptionHandler {
+        override fun uncaughtException(thread: Thread, error: Throwable) {
+            // Never let reporting replace the crash: a second failure here would
+            // hide the original and the report would explain the wrong thing.
+            runCatching {
+                val trace = error.stackTraceToString()
+                LaunchReport.store(
+                    filesDir,
+                    LaunchReport.compose(
+                        title = "The app",
+                        reason = "Uncaught ${error.javaClass.name}: ${error.message ?: "no message"}",
+                        crashNote = trace,
+                        appVersion = appVersion,
+                        platform = platform,
+                        dataDirectory = File(filesDir, "games"),
+                        saveDirectory = File(filesDir, "saves"),
+                        logs = LaunchReport.logsFor(File(filesDir, "saves/th06"), null) +
+                            LaunchReport.logsFor(File(filesDir, "saves/th07"), null) +
+                            LaunchReport.logsFor(File(filesDir, Th08LaunchConfig.SAVE_RELATIVE_DIR), null)
+                    )
+                )
+            }
+            previous?.uncaughtException(thread, error)
+        }
+    }
+
+    /**
+     * Puts the last failure report on the clipboard.
+     *
+     * The report itself was composed when the launch failed; this only copies it.
+     * On Android 13 and later the system shows its own confirmation, and before
+     * that this app has nothing to show one with, so the caller's button label is
+     * the feedback on every version rather than only some.
+     */
+    private fun copyLaunchReport() {
+        val report = launchReport ?: return
+        val clipboard = getSystemService(ClipboardManager::class.java) ?: return
+        clipboard.setPrimaryClip(ClipData.newPlainText("Error log", report))
+    }
+
+    private fun clearLaunchReport() {
+        launchReport = null
+        runCatching { File(filesDir, LaunchReport.FILE_NAME).delete() }
+    }
+
+    /** What the report says about the device, on one line. */
+    private fun platformSummary(): String =
+        "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} / Android " +
+            "${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}, " +
+            "${android.os.Build.SUPPORTED_ABIS.joinToString(",")})"
+
+    /** Version name and code, so a report says which build it came from. */
+    private fun appVersion(): String = try {
+        val info = packageManager.getPackageInfo(packageName, 0)
+        val name = info.versionName ?: "?"
+        val code = if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else 0L
+        "v$name ($code)"
+    } catch (failure: Exception) {
+        "unknown"
+    }
+
+    /**
+     * A game activity can close because the engine refused to start. It hands the
+     * reason back here so the user sees why instead of the app simply vanishing.
+     */
+    private fun showLaunchFailure(intent: Intent?) {
+        val title = intent?.getStringExtra(EXTRA_LAUNCH_FAILURE_TITLE) ?: return
+        val reason = intent.getStringExtra(EXTRA_LAUNCH_FAILURE_REASON).orEmpty().trim()
+        val log = intent.getStringExtra(EXTRA_LAUNCH_FAILURE_LOG)
+        publishLaunchReport(title = title, reason = reason, crashNote = null, extraLog = log?.let { File(it) })
+        // Consume it, so a rotation does not replay a failure that is over.
+        intent.removeExtra(EXTRA_LAUNCH_FAILURE_TITLE)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        listener = WeakReference(this)
+        if (activeImport == null) importingGame = null
+        showLaunchFailure(intent)
+        // A crash is reported before the activity's onDestroy can run, so it
+        // arrives as a note on disk rather than as an intent extra.
+        reportCrashNote()
+        reportTh08Error()
+        reportTh09Error()
+        reportTh10Error()
+        reportTh11Error()
+        reportTh12Error()
+        reportTh13Error()
+        reportTh14Error()
+        reportTh15Error()
+        reportTh16Error()
+        reportTh17Error()
+        reportTh18Error()
+        reportTh19Error()
+        reportTh20Error()
+        if (launchReport == null) {
+            launchReport = LaunchReport.last(filesDir)
+        }
+        refreshGameStates()
+        backfillFonts()
+    }
+
+    /** Reports a startup or runtime failure written by the isolated `:th08` process. */
+    private fun reportTh08Error() {
+        val saveDir = File(filesDir, Th08LaunchConfig.SAVE_RELATIVE_DIR)
+        val errorText = Th08LaunchConfig.consumeLastError(saveDir) ?: return
+        val reason = Th08LaunchConfig.headline(errorText)
+        publishLaunchReport(
+            title = "TH08",
+            reason = reason,
+            crashNote = errorText,
+            extraLog = File(saveDir, Th08LaunchConfig.LOG_NAME)
+        )
+    }
+
+    /** Reports a startup or runtime failure written by the isolated `:th09` process. */
+    private fun reportTh09Error() {
+        val saveDir = File(filesDir, Th09LaunchConfig.SAVE_RELATIVE_DIR)
+        val errorText = Th09LaunchConfig.consumeLastError(saveDir) ?: return
+        val reason = Th09LaunchConfig.headline(errorText)
+        publishLaunchReport(
+            title = "TH09",
+            reason = reason,
+            crashNote = errorText
+        )
+    }
+
+    /** Reports a startup or runtime failure written by the isolated `:th10` process. */
+    private fun reportTh10Error() {
+        val saveDir = File(filesDir, Th10LaunchConfig.SAVE_RELATIVE_DIR)
+        val errorText = Th10LaunchConfig.consumeLastError(saveDir) ?: return
+        val reason = Th10LaunchConfig.headline(errorText)
+        publishLaunchReport(
+            title = "TH10",
+            reason = reason,
+            crashNote = errorText,
+            extraLog = File(saveDir, "th10-android.log")
+        )
+    }
+
+    /** Reports a startup or runtime failure written by the isolated `:th11` process. */
+    private fun reportTh11Error() {
+        val saveDir = File(filesDir, Th11LaunchConfig.SAVE_RELATIVE_DIR)
+        val errorText = Th11LaunchConfig.consumeLastError(saveDir) ?: return
+        val reason = Th11LaunchConfig.headline(errorText)
+        publishLaunchReport(
+            title = "TH11",
+            reason = reason,
+            crashNote = errorText,
+            extraLog = File(saveDir, "th11-android.log")
+        )
+    }
+
+    /** Reports a startup or runtime failure written by the isolated `:th12` process. */
+    private fun reportTh12Error() {
+        val saveDir = File(filesDir, Th12LaunchConfig.SAVE_RELATIVE_DIR)
+        val errorText = Th12LaunchConfig.consumeLastError(saveDir) ?: return
+        val reason = Th12LaunchConfig.headline(errorText)
+        publishLaunchReport(
+            title = "TH12",
+            reason = reason,
+            crashNote = errorText,
+            extraLog = File(saveDir, "th12-android.log")
+        )
+    }
+
+    /** Reports a startup or runtime failure written by the isolated `:th13` process. */
+    private fun reportTh13Error() {
+        val saveDir = File(filesDir, Th13LaunchConfig.SAVE_RELATIVE_DIR)
+        val errorText = Th13LaunchConfig.consumeLastError(saveDir) ?: return
+        val reason = Th13LaunchConfig.headline(errorText)
+        publishLaunchReport(
+            title = "TH13",
+            reason = reason,
+            crashNote = errorText
+        )
+    }
+
+    /** Reports a startup or runtime failure written by the isolated `:th14` process. */
+    private fun reportTh14Error() {
+        val saveDir = File(filesDir, Th14LaunchConfig.SAVE_RELATIVE_DIR)
+        val errorText = Th14LaunchConfig.consumeLastError(saveDir) ?: return
+        val reason = Th14LaunchConfig.headline(errorText)
+        publishLaunchReport(
+            title = "TH14",
+            reason = reason,
+            crashNote = errorText
+        )
+    }
+
+    /** Reports a startup or runtime failure written by the isolated `:th15` process. */
+    private fun reportTh15Error() {
+        val saveDir = File(filesDir, Th15LaunchConfig.SAVE_RELATIVE_DIR)
+        val errorText = Th15LaunchConfig.consumeLastError(saveDir) ?: return
+        val reason = Th15LaunchConfig.headline(errorText)
+        publishLaunchReport(
+            title = "TH15",
+            reason = reason,
+            crashNote = errorText
+        )
+    }
+
+    /** Reports a startup or runtime failure written by the isolated `:th16` process. */
+    private fun reportTh16Error() {
+        val saveDir = File(filesDir, Th16LaunchConfig.SAVE_RELATIVE_DIR)
+        val errorText = Th16LaunchConfig.consumeLastError(saveDir) ?: return
+        val reason = Th16LaunchConfig.headline(errorText)
+        publishLaunchReport(
+            title = "TH16",
+            reason = reason,
+            crashNote = errorText
+        )
+    }
+
+    /** Reports a startup or runtime failure written by the isolated `:th17` process. */
+    private fun reportTh17Error() {
+        val saveDir = File(filesDir, Th17LaunchConfig.SAVE_RELATIVE_DIR)
+        val errorText = Th17LaunchConfig.consumeLastError(saveDir) ?: return
+        val reason = Th17LaunchConfig.headline(errorText)
+        publishLaunchReport(
+            title = "TH17",
+            reason = reason,
+            crashNote = errorText
+        )
+    }
+
+    /** Reports a startup or runtime failure written by the isolated `:th18` process. */
+    private fun reportTh18Error() {
+        val saveDir = File(filesDir, Th18LaunchConfig.SAVE_RELATIVE_DIR)
+        val errorText = Th18LaunchConfig.consumeLastError(saveDir) ?: return
+        val reason = Th18LaunchConfig.headline(errorText)
+        publishLaunchReport(
+            title = "TH18",
+            reason = reason,
+            crashNote = errorText
+        )
+    }
+
+    /** Reports a startup or runtime failure written by the isolated `:th19` process. */
+    private fun reportTh19Error() {
+        val saveDir = File(filesDir, Th19LaunchConfig.SAVE_RELATIVE_DIR)
+        val errorText = Th19LaunchConfig.consumeLastError(saveDir) ?: return
+        val reason = Th19LaunchConfig.headline(errorText)
+        publishLaunchReport(
+            title = "TH19",
+            reason = reason,
+            crashNote = errorText
+        )
+    }
+
+    /** Reports a startup or runtime failure written by the isolated `:th20` process. */
+    private fun reportTh20Error() {
+        val saveDir = File(filesDir, Th20LaunchConfig.SAVE_RELATIVE_DIR)
+        val errorText = Th20LaunchConfig.consumeLastError(saveDir) ?: return
+        val reason = Th20LaunchConfig.headline(errorText)
+        publishLaunchReport(
+            title = "TH20",
+            reason = reason,
+            crashNote = errorText
+        )
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString(STATE_PENDING_GAME, pendingGame)
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun launchGame(gameId: String) {
+        // Clear any previous error log when starting a new session.
+        launchReport = null
+        runCatching { File(filesDir, LaunchReport.FILE_NAME).delete() }
+        if (gameId == "th08") {
+            val dataDir = File(filesDir, Th08LaunchConfig.DATA_RELATIVE_DIR)
+            val validation = Th08InstallValidation.inspect(dataDir)
+            if (validation is Th08InstallValidation.Outcome.Rejected) {
+                publishLaunchReport(
+                    title = "TH08",
+                    reason = validation.reason,
+                    crashNote = null
+                )
+                return
+            }
+            val saveDir = File(filesDir, Th08LaunchConfig.SAVE_RELATIVE_DIR)
+            Th08LaunchConfig.clearLastError(saveDir)
+            val intent = Intent(this, Th08GameActivity::class.java)
+                .putExtra(Th08GameActivity.EXTRA_LEFT_HANDED, leftHanded)
+            startActivity(intent)
+            return
+        }
+        if (gameId == "th09") {
+            val dataDir = File(filesDir, Th09LaunchConfig.DATA_RELATIVE_DIR)
+            val validation = Th09InstallValidation.inspect(dataDir)
+            if (validation is Th09InstallValidation.Outcome.Rejected) {
+                publishLaunchReport(
+                    title = "TH09",
+                    reason = validation.reason,
+                    crashNote = null
+                )
+                return
+            }
+            startActivity(Intent(this, Th09GameActivity::class.java))
+            return
+        }
+        if (gameId == "th10") {
+            val dataDir = File(filesDir, Th10LaunchConfig.DATA_RELATIVE_DIR)
+            val validation = Th10InstallValidation.inspect(dataDir)
+            if (validation is Th10InstallValidation.Outcome.Rejected) {
+                publishLaunchReport(
+                    title = "TH10",
+                    reason = validation.reason,
+                    crashNote = null
+                )
+                return
+            }
+            startActivity(Intent(this, Th10GameActivity::class.java))
+            return
+        }
+        if (gameId == "th11") {
+            val dataDir = File(filesDir, Th11LaunchConfig.DATA_RELATIVE_DIR)
+            val validation = Th11InstallValidation.inspect(dataDir)
+            if (validation is Th11InstallValidation.Outcome.Rejected) {
+                publishLaunchReport(
+                    title = "TH11",
+                    reason = validation.reason,
+                    crashNote = null
+                )
+                return
+            }
+            startActivity(Intent(this, Th11GameActivity::class.java))
+            return
+        }
+        if (gameId == "th12") {
+            val dataDir = File(filesDir, Th12LaunchConfig.DATA_RELATIVE_DIR)
+            val validation = Th12InstallValidation.inspect(dataDir)
+            if (validation is Th12InstallValidation.Outcome.Rejected) {
+                publishLaunchReport(
+                    title = "TH12",
+                    reason = validation.reason,
+                    crashNote = null
+                )
+                return
+            }
+            startActivity(Intent(this, Th12GameActivity::class.java))
+            return
+        }
+        if (gameId == "th13") {
+            val dataDir = File(filesDir, Th13LaunchConfig.DATA_RELATIVE_DIR)
+            val validation = Th13InstallValidation.inspect(dataDir)
+            if (validation is Th13InstallValidation.Outcome.Rejected) {
+                publishLaunchReport(
+                    title = "TH13",
+                    reason = validation.reason,
+                    crashNote = null
+                )
+                return
+            }
+            startActivity(Intent(this, Th13GameActivity::class.java))
+            return
+        }
+        if (gameId == "th14") {
+            val dataDir = File(filesDir, Th14LaunchConfig.DATA_RELATIVE_DIR)
+            val validation = Th14InstallValidation.inspect(dataDir)
+            if (validation is Th14InstallValidation.Outcome.Rejected) {
+                publishLaunchReport(
+                    title = "TH14",
+                    reason = validation.reason,
+                    crashNote = null
+                )
+                return
+            }
+            startActivity(Intent(this, Th14GameActivity::class.java))
+            return
+        }
+        if (gameId == "th15") {
+            val dataDir = File(filesDir, Th15LaunchConfig.DATA_RELATIVE_DIR)
+            val validation = Th15InstallValidation.inspect(dataDir)
+            if (validation is Th15InstallValidation.Outcome.Rejected) {
+                publishLaunchReport(
+                    title = "TH15",
+                    reason = validation.reason,
+                    crashNote = null
+                )
+                return
+            }
+            startActivity(Intent(this, Th15GameActivity::class.java))
+            return
+        }
+        if (gameId == "th16") {
+            val dataDir = File(filesDir, Th16LaunchConfig.DATA_RELATIVE_DIR)
+            val validation = Th16InstallValidation.inspect(dataDir)
+            if (validation is Th16InstallValidation.Outcome.Rejected) {
+                publishLaunchReport(
+                    title = "TH16",
+                    reason = validation.reason,
+                    crashNote = null
+                )
+                return
+            }
+            startActivity(Intent(this, Th16GameActivity::class.java))
+            return
+        }
+        if (gameId == "th17") {
+            val dataDir = File(filesDir, Th17LaunchConfig.DATA_RELATIVE_DIR)
+            val validation = Th17InstallValidation.inspect(dataDir)
+            if (validation is Th17InstallValidation.Outcome.Rejected) {
+                publishLaunchReport(
+                    title = "TH17",
+                    reason = validation.reason,
+                    crashNote = null
+                )
+                return
+            }
+            startActivity(Intent(this, Th17GameActivity::class.java))
+            return
+        }
+        if (gameId == "th18") {
+            val dataDir = File(filesDir, Th18LaunchConfig.DATA_RELATIVE_DIR)
+            val validation = Th18InstallValidation.inspect(dataDir)
+            if (validation is Th18InstallValidation.Outcome.Rejected) {
+                publishLaunchReport(
+                    title = "TH18",
+                    reason = validation.reason,
+                    crashNote = null
+                )
+                return
+            }
+            startActivity(Intent(this, Th18GameActivity::class.java))
+            return
+        }
+        if (gameId == "th19") {
+            val dataDir = File(filesDir, Th19LaunchConfig.DATA_RELATIVE_DIR)
+            val validation = Th19InstallValidation.inspect(dataDir)
+            if (validation is Th19InstallValidation.Outcome.Rejected) {
+                publishLaunchReport(
+                    title = "TH19",
+                    reason = validation.reason,
+                    crashNote = null
+                )
+                return
+            }
+            startActivity(Intent(this, Th19GameActivity::class.java))
+            return
+        }
+        if (gameId == "th20") {
+            val dataDir = File(filesDir, Th20LaunchConfig.DATA_RELATIVE_DIR)
+            val validation = Th20InstallValidation.inspect(dataDir)
+            if (validation is Th20InstallValidation.Outcome.Rejected) {
+                publishLaunchReport(
+                    title = "TH20",
+                    reason = validation.reason,
+                    crashNote = null
+                )
+                return
+            }
+            startActivity(Intent(this, Th20GameActivity::class.java))
+            return
+        }
+        val target = if (gameId == "th06") Th06GameActivity::class.java else Th07GameActivity::class.java
+        startActivity(Intent(this, target))
+    }
+
+    /**
+     * Everything the first-launch font screen needs, as one value.
+     *
+     * Built here rather than in the composable so the decision rules stay in
+     * [FontSetupState], where they are tested, and the UI only renders what it is
+     * given.
+     */
+    /** The latest search, reduced to the facts the screen's wording depends on. */
+    private val scanMessage: FontSetupState.ScanMessage
+        get() {
+            val result = fontScan
+            return FontSetupState.message(
+                searchFinished = result != null,
+                found = result is DeviceFontScan.Result.Found,
+                searchedSharedStorage = (result as? DeviceFontScan.Result.NotFound)?.searchedSharedStorage ?: false
+            )
+        }
+
+    private val fontSetupState: FontSetupUi
+        get() = FontSetupUi(
+            visible = fontSetupVisible,
+            message = scanMessage,
+            installLabel = FontSetupState.installLabel(scanMessage),
+            foundUri = (fontScan as? DeviceFontScan.Result.Found)?.uri,
+            showPermission = FontSetupState.shouldRequestPermission(
+                DeviceFontScan.storagePermission(),
+                DeviceFontScan.hasStorageAccess(this)
+            ),
+            scanning = scanningForFont,
+            error = fontSetupError
+        )
+
+    /**
+     * The first screen: look for the font before asking for anything.
+     *
+     * Run once at startup when the app has no font. The search is attempted
+     * without asking for permission first, because the media database is readable
+     * without it; only when that finds nothing and the permission would widen the
+     * search does the screen offer to ask.
+     */
+    private fun beginFontSetup() {
+        if (!appFontInstalled) {
+            fontSetupVisible = true
+            startFontScan()
+        }
+    }
+
+    /** Runs the storage search off the main thread, then reports what it found. */
+    private fun startFontScan() {
+        if (scanningForFont) return
+        scanningForFont = true
+        worker.submit {
+            val result = runCatching { DeviceFontScan.find(applicationContext) }
+                .getOrElse { DeviceFontScan.Result.NotFound(searchedSharedStorage = false) }
+            publish {
+                fontScan = result
+                scanningForFont = false
+            }
+        }
+    }
+
+    /**
+     * Asks for the permission that widens the search, when one exists.
+     *
+     * On Android 13 and later no permission grants a shared-storage file search, so
+     * the screen does not claim otherwise; it goes straight to choosing a folder,
+     * which needs no permission at all.
+     */
+    private fun requestFontStoragePermission() {
+        val permission = DeviceFontScan.storagePermission()
+        if (permission == null) {
+            requestFontFolderScan()
+            return
+        }
+        fontPermissionRequest.launch(arrayOf(permission))
+    }
+
+    /** Asks for a folder to search for the font; works without any permission. */
+    private fun requestFontFolderScan() {
+        fontFolderPicker.launch(null)
+    }
+
+    private fun scanFolderForFont(tree: Uri) {
+        scanningForFont = true
+        worker.submit {
+            val found = runCatching { DeviceFontScan.findInTree(applicationContext, tree) }.getOrNull()
+            publish {
+                fontScan = if (found != null) {
+                    DeviceFontScan.Result.Found(found, "the folder you chose")
+                } else {
+                    // A chosen folder that holds no font is a complete answer for
+                    // that folder, and the screen says so without blaming storage.
+                    DeviceFontScan.Result.NotFound(searchedSharedStorage = true)
+                }
+                scanningForFont = false
+            }
+        }
+    }
+
+    /** The first-launch screen's own file pick: installs app-wide, before any game. */
+    private fun requestFontForSetup() {
+        pendingFontIsSetup = true
+        pendingFontGame = null
+        fontPicker.launch(arrayOf("*/*"))
+    }
+
+    private fun installFoundFont(uri: Uri) {
+        installFontForSetup(uri)
+    }
+
+    /**
+     * Installs a picked font for the app and for every title that has game data.
+     *
+     * The player is only taken off the screen when the install actually worked: a
+     * failure has to leave the screen up, with the reason in front of them.
+     */
+    private fun installFontForSetup(uri: Uri) {
+        scanningForFont = true
+        worker.submit {
+            val displayName = runCatching {
+                contentResolver
+                    .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+            }.getOrNull()
+            // The titles that already have game data get the file straight away;
+            // the app-level copy covers every import that comes later.
+            val targets = listOf("th06", "th07", "th08", "th09", "th10", "th11", "th12", "th13", "th14", "th15", "th16", "th17", "th18", "th19", "th20").filter { GameRegistry(this).isImported(it) }
+            val outcome = FontInstaller(contentResolver).install(uri, displayName, targets, filesDir)
+            publish {
+                scanningForFont = false
+                when (outcome) {
+                    is FontInstaller.Outcome.Installed -> {
+                        fontScan = null
+                        fontSetupError = null
+                        finishFontSetup(outcome.notice)
+                    }
+                    is FontInstaller.Outcome.Rejected -> {
+                        // Kept on the screen rather than in the launcher's message
+                        // line, which the screen covers: a reason the player
+                        // cannot see is why they cannot try again.
+                        fontSetupError = outcome.reason
+                        fontSetupVisible = true
+                        fontScan = DeviceFontScan.Result.NotFound(searchedSharedStorage = false)
+                    }
+                }
+                refreshGameStates()
+            }
+        }
+    }
+
+    /** Closes the screen and says what happened, in the launcher's own message area. */
+    private fun finishFontSetup(notice: String) {
+        fontSetupVisible = false
+        appFontInstalled = FontStore.isInstalled(filesDir)
+        announcement = notice
+    }
+
+    /**
+     * The player chose to continue without supplying MS Gothic of their own.
+     *
+     * Remembered so the screen is not shown again on every start. Nothing is
+     * broken by this choice: every game still draws its text with the font the app
+     * ships, and MS Gothic stays available from a title's page if they change
+     * their mind.
+     */
+    private fun dismissFontSetup() {
+        fontSetupVisible = false
+        fontSetupDismissed = true
+        getSharedPreferences(PREFERENCES, MODE_PRIVATE)
+            .edit()
+            .putBoolean(FONT_SETUP_DISMISSED, true)
+            .apply()
+        announcement = "Using the font that comes with the app. A game still needs no font of " +
+            "your own; you can add ${FontStore.FILE_NAME} from a title's page at any time."
+    }
+
+    /**
+     * Asks for the font file, for one title.
+     *
+     * TH06 and TH07 both open `msgothic.ttc` by name from their own game
+     * directory, and Windows keeps it in `C:\Windows\Fonts` rather than beside
+     * the game — so the folder import usually cannot supply it. This copies the
+     * chosen file in, so a title whose data is already imported does not have to
+     * be imported again to get a font.
+     */
+    private fun requestFont(gameId: String) {
+        if (importingGame != null) return
+        pendingFontGame = gameId
+        announcement = "Select a Japanese font file to install."
+        fontPicker.launch(arrayOf("*/*"))
+    }
+
+    /**
+     * A font the player picked from a title's page.
+     *
+     * Kept separate from the first-launch install only in what it says: both write
+     * the app's copy, so a font installed for one title is also there for a title
+     * imported later.
+     */
+    private fun installFont(uri: Uri, gameId: String) {
+        importingGame = gameId
+        announcement = "Installing the font for ${titleName(gameId)}…"
+        importJob = worker.submit {
+            try {
+                // Only a title that already has game data: a font in an empty
+                // directory would leave the launcher claiming more than is there.
+                // The app-level copy is written either way, so the pick is not
+                // wasted when the game is imported afterwards.
+                val targets = listOf(gameId).filter { GameRegistry(this).isImported(it) }
+                val displayName = runCatching {
+                    contentResolver
+                        .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+                }.getOrNull()
+                val outcome = FontInstaller(contentResolver).install(uri, displayName, targets, filesDir)
+                publish {
+                    announcement = when (outcome) {
+                        is FontInstaller.Outcome.Installed -> outcome.notice
+                        is FontInstaller.Outcome.Rejected -> outcome.reason
+                    }
+                    refreshGameStates()
+                }
+            } catch (failure: Exception) {
+                publish {
+                    announcement = "Could not install the font. " +
+                        (failure.message ?: failure.javaClass.simpleName)
+                    refreshGameStates()
+                }
+            } finally {
+                importJob = null
+                publish {
+                    importingGame = null
+                    refreshGameStates()
+                }
+            }
+        }
+    }
+
+    /**
+     * Opens a folder picker for one title.
+     *
+     * The whole install is in one folder, so there is nothing to ask for twice and
+     * no order to get wrong: pick it once and the importer takes what it needs.
+     */
+    private fun requestImport(gameId: String) {
+        if (importingGame != null) return
+        pendingGame = gameId
+        announcement = "Select the folder containing your ${titleName(gameId)} game files."
+        folderPicker.launch(null)
+    }
+
+    /**
+     * Copies a whole game folder in one go.
+     *
+     * Which files are needed, and what to say when one is missing, is
+     * [FolderImport]'s job; this only moves the bytes and reports the result.
+     * Music is copied when the folder has it and never blocks Play.
+     */
+    private fun importFolder(tree: Uri) {
+        // A configuration change re-registers the picker; if the previous instance
+        // already started an import, this one must not start a second copy over the
+        // same private directory.
+        if (activeImport != null) {
+            importingGame = activeImport
+            return
+        }
+        val game = pendingGame ?: return
+        pendingGame = null
+        importingGame = game
+        announcement = "Importing ${titleName(game)} game files…"
+        importJob = worker.submit {
+            activeImport = game
+            try {
+                val outcome = FolderGameImporter(contentResolver).import(game, tree, filesDir)
+                publish {
+                    announcement = when (outcome) {
+                        is FolderGameImporter.Outcome.Installed -> {
+                            refreshGameStates()
+                            val notices = buildList {
+                                if (!outcome.musicIncluded) {
+                                    add(
+                                        "No background music files were found, so the game will start silently. " +
+                                            "Add your music files and import game files again to enable music."
+                                    )
+                                }
+                                // Not a warning any more: the app ships a font, so the
+                                // absence of msgothic.ttc costs nothing. Mentioned only
+                                // because the original face is what some players want.
+                                if (game == "th06" && outcome.missingFont) {
+                                    add(
+                                        "Using the bundled Japanese font. You can add a custom Japanese font " +
+                                            "anytime from Setup."
+                                    )
+                                }
+                            }
+                            ("${titleName(game)} game files imported and ready to play. " + notices.joinToString(" ")).trim()
+                        }
+                        is FolderGameImporter.Outcome.Rejected -> {
+                            refreshGameStates()
+                            outcome.reason
+                        }
+                    }
+                    refreshGameStates()
+                }
+            } catch (failure: Exception) {
+                publish {
+                    announcement = "Could not import ${titleName(game)} game files. " +
+                        (failure.message ?: failure.javaClass.simpleName) +
+                        " Files already in place were kept."
+                    refreshGameStates()
+                }
+            } finally {
+                importJob = null
+                publish {
+                    importingGame = null
+                    pendingGame = null
+                    refreshGameStates()
+                }
+                activeImport = null
+            }
+        }
+    }
+
+    /**
+     * Fetches the English patch for [gameId] from Touhou Patch Center (`srv.thpatch.net`).
+     *
+     * - TH08 runs `libth08.so`'s built-in `th08-thcrap` compiler via [Th08PatchNative]
+     *   and enables `game_text = en` in `saves/th08/port.cfg`.
+     * - TH06 and TH07 download translated textures, text diffs, and Music Room comments
+     *   into `<filesDir>/games/<gameId>/thpatch/`.
+     */
+    private fun installTranslation(gameId: String) {
+        if (translatingGame != null || importingGame != null) return
+        if (!PatchInstallPlan.supportedFor(gameId)) {
+            announcement = "English patch installation is not available for ${titleName(gameId)}."
+            return
+        }
+        translatingGame = gameId
+        messageGame = gameId
+        announcement = "Contacting Touhou Patch Center for the English patch…"
+        val storage = filesDir
+        worker.submit {
+            val result = runCatching {
+                if (gameId == "th08") {
+                    val outcome = Th08PatchNative.installEnglish(
+                        dataDir = File(storage, Th08LaunchConfig.DATA_RELATIVE_DIR),
+                        saveDir = File(storage, Th08LaunchConfig.SAVE_RELATIVE_DIR),
+                        onProgress = { line -> publish { announcement = line } }
+                    )
+                    val pct = outcome.coveragePercent?.let { " (${it.toInt()}% translated)" }.orEmpty()
+                    "English patch installed for TH08$pct."
+                } else {
+                    val installer = TranslationInstaller(File(storage, "games"))
+                    val offer = installer.offersFor(gameId).firstOrNull()
+                        ?: error("Touhou Patch Center lists no English patch for ${titleName(gameId)}")
+                    val patch = installer.patch(offer.repository, offer.patchId)
+                    val names = installer.install(gameId, patch) { message ->
+                        publish { announcement = "$message for ${titleName(gameId)}…" }
+                    }
+                    if (names.isEmpty()) {
+                        "The translation changed no files."
+                    } else {
+                        "English patch installed (${names.size} files from Touhou Patch Center)."
+                    }
+                }
+            }
+            publish {
+                translatingGame = null
+                refreshGameStates()
+                result.fold(
+                    onSuccess = { summary ->
+                        messageGame = gameId
+                        announcement = summary
+                    },
+                    onFailure = { failure ->
+                        val detail = failure.message ?: failure.javaClass.simpleName
+                        publishLaunchReport(
+                            title = gameId.uppercase(),
+                            reason = "English patch failed: $detail",
+                            crashNote = failure.stackTraceToString()
+                        )
+                        messageGame = gameId
+                        announcement = "English patch failed. See Error logs in Settings for details."
+                    }
+                )
+            }
+        }
+    }
+
+    private fun publish(update: MainActivity.() -> Unit) {
+        val target = listener?.get() ?: return
+        target.runOnUiThread { target.update() }
+    }
+
+    /**
+     * True only when nothing can draw text and the app cannot fix it.
+     *
+     * Deliberately not "no font file is present": the bundled font is written
+     * when a title is launched, so testing the files here would show a first
+     * screen for a problem the app solves two seconds later. What matters is
+     * whether *any* working source exists — the app's own copy, which every
+     * imported title receives, or a font already in a title's directory.
+     */
+    private fun needsFontSetup(): Boolean = FontSetupState.offer(
+        fontWorks = appFontInstalled || th06FontInstalled || th07FontInstalled ||
+            th08FontInstalled || th09FontInstalled || th10FontInstalled ||
+            th11FontInstalled || th12FontInstalled || th13FontInstalled ||
+            th14FontInstalled || th15FontInstalled || th16FontInstalled ||
+            th17FontInstalled || th18FontInstalled || th19FontInstalled || th20FontInstalled,
+        bundledAvailable = bundledFontAvailable
+    ) == FontSetupState.Offer.REQUIRED
+
+    private fun refreshGameStates() {
+        val registry = GameRegistry(this)
+        th06Installed = registry.isImported("th06")
+        th07Installed = registry.isImported("th07")
+        th08Installed = registry.isImported("th08")
+        th09Installed = registry.isImported("th09")
+        th10Installed = registry.isImported("th10")
+        th11Installed = registry.isImported("th11")
+        th12Installed = registry.isImported("th12")
+        th13Installed = registry.isImported("th13")
+        th14Installed = registry.isImported("th14")
+        th15Installed = registry.isImported("th15")
+        th16Installed = registry.isImported("th16")
+        th17Installed = registry.isImported("th17")
+        th18Installed = registry.isImported("th18")
+        th19Installed = registry.isImported("th19")
+        th20Installed = registry.isImported("th20")
+        // Reported separately from "installed": the font is what makes a launch
+        // that would otherwise stop at startup succeed, so it gets its own state.
+        th06FontInstalled = registry.hasFont("th06")
+        th07FontInstalled = registry.hasFont("th07")
+        th08FontInstalled = registry.hasFont("th08")
+        th09FontInstalled = registry.hasFont("th09")
+        th10FontInstalled = registry.hasFont("th10")
+        th11FontInstalled = registry.hasFont("th11")
+        th12FontInstalled = registry.hasFont("th12")
+        th13FontInstalled = registry.hasFont("th13")
+        th14FontInstalled = registry.hasFont("th14")
+        th15FontInstalled = registry.hasFont("th15")
+        th16FontInstalled = registry.hasFont("th16")
+        th17FontInstalled = registry.hasFont("th17")
+        th18FontInstalled = registry.hasFont("th18")
+        th19FontInstalled = registry.hasFont("th19")
+        th20FontInstalled = registry.hasFont("th20")
+        th06Patched = registry.hasEnglishPatch("th06")
+        th07Patched = registry.hasEnglishPatch("th07")
+        th08Patched = registry.hasEnglishPatch("th08")
+        th09Patched = registry.hasEnglishPatch("th09")
+        th10Patched = registry.hasEnglishPatch("th10")
+        th11Patched = registry.hasEnglishPatch("th11")
+        th12Patched = registry.hasEnglishPatch("th12")
+        th13Patched = registry.hasEnglishPatch("th13")
+        th14Patched = registry.hasEnglishPatch("th14")
+        th15Patched = registry.hasEnglishPatch("th15")
+        th16Patched = registry.hasEnglishPatch("th16")
+        th17Patched = registry.hasEnglishPatch("th17")
+        th18Patched = registry.hasEnglishPatch("th18")
+        th19Patched = registry.hasEnglishPatch("th19")
+        th20Patched = registry.hasEnglishPatch("th20")
+        // The app-level copy is separate from the per-title ones: it is what a
+        // game imported later receives, and what the first-launch screen checks.
+        appFontInstalled = FontStore.isInstalled(filesDir)
+    }
+
+    /**
+     * Gives the app's font to any title that has game data but no font.
+     *
+     * Runs on the worker because it copies the file: `msgothic.ttc` is around ten
+     * megabytes, and this is called from `onResume`, where blocking the main
+     * thread would be felt. In the steady state it is a size comparison per title,
+     * because a copy that is already the same size is left alone.
+     *
+     * This is what makes a font installed before a game reach that game: the game
+     * activity also checks before the engine starts, but that only runs when the
+     * player presses Play.
+     */
+    private fun backfillFonts() {
+        // Read on the main thread and captured: `assets` and `filesDir` from the
+        // worker would be reaching into the activity at an arbitrary later time.
+        val appCopy = FontStore.isInstalled(filesDir)
+        // Nothing installed and nothing to fall back on: no timer here, but the
+        // title can still receive the bundled font when it is launched, which is
+        // the only moment the engine looks.
+        if (!appCopy && !bundledFontAvailable) return
+        val assetManager = assets
+        val storage = filesDir
+        worker.submit {
+            val allGames = listOf("th06", "th07", "th08", "th09", "th10", "th11", "th12", "th13", "th14", "th15", "th16", "th17", "th18", "th19", "th20")
+            val before = allGames.associateWith { GameRegistry(this).hasFont(it) }
+            runCatching {
+                if (appCopy) FontStore.installIntoAll(storage)
+                // A font the player installed wins; the bundled one only fills a
+                // gap, so a game never stops for want of a file the APK contains.
+                BundledFont.installIntoGames(assetManager, storage)
+            }
+            val after = allGames.associateWith { GameRegistry(this).hasFont(it) }
+            if (before != after) {
+                publish { refreshGameStates() }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        // The shared worker is deliberately not cancelled or shut down here: an
+        // import that started before a rotation or finish must complete and be
+        // adopted by the next activity instance (which reads activeImport).
+        updateCoordinator?.shutdown()
+        updateCoordinator = null
+        listener?.let { reference -> if (reference.get() === this) reference.clear() }
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val PREFERENCES = "launcher_preferences"
+        private const val DARK_THEME = "dark_theme"
+        /** Set when the player chose to continue without the font. */
+        private const val FONT_SETUP_DISMISSED = "font_setup_dismissed"
+        private const val STATE_PENDING_GAME = "pending_game"
+        // Public because Th07GameActivity is Java, and `internal` Kotlin members
+        // are not visible to Java sources compiled in the same module. A `const`
+        // already compiles to a static field, so @JvmField cannot be added to it.
+        const val EXTRA_LAUNCH_FAILURE_TITLE = "launch_failure_title"
+        const val EXTRA_LAUNCH_FAILURE_REASON = "launch_failure_reason"
+        /**
+         * Save directory, relative to filesDir. Shared with the game activity so
+         * the crash note is looked for where the engine writes it.
+         */
+        const val TH06_SAVE_DIRECTORY = "saves/th06"
+        const val EXTRA_LAUNCH_FAILURE_LOG = "launch_failure_log"
+
+        private const val STARTER_ANNOUNCEMENT = ""
+
+        private val worker: ExecutorService = Executors.newSingleThreadExecutor()
+        private var importJob: Future<*>? = null
+
+        @Volatile
+        private var activeImport: String? = null
+
+        /** Weak reference to the visible activity so background results never leak or target a dead instance. */
+        private var listener: WeakReference<MainActivity>? = null
+    }
+}
+
+
+private fun titleName(gameId: String): String = when (gameId) {
+    "th06" -> "TH06"
+    "th07" -> "TH07"
+    "th08" -> "TH08"
+    "th09" -> "TH09"
+    "th10" -> "TH10"
+    "th11" -> "TH11"
+    "th12" -> "TH12"
+    "th13" -> "TH13"
+    "th14" -> "TH14"
+    "th15" -> "TH15"
+    "th16" -> "TH16"
+    "th17" -> "TH17"
+    "th18" -> "TH18"
+    "th19" -> "TH19"
+    "th20" -> "TH20"
+    else -> gameId.uppercase()
+}

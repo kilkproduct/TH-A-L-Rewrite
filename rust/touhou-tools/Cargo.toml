@@ -1,0 +1,13 @@
+[package]
+name = "touhou-tools"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Pure-Rust build, codegen, APK verification, signing, and CI tooling for TH Android Launcher"
+
+[[bin]]
+name = "touhou-tools"
+path = "src/main.rs"
+
+[dependencies]
+touhou-cp932 = { path = "../touhou-cp932" }

@@ -1,0 +1,189 @@
+package org.touhou.android
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
+import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.widget.RelativeLayout
+import java.io.File
+import org.libsdl.app.SDLActivity
+
+/**
+ * Isolated SDL3 game host for Touhou 18: Unconnected Marketeers (`libth18.so`).
+ */
+open class Th18GameActivity : SDLActivity() {
+    private var touchBoard: Th18TouchBoard? = null
+    private var audioManager: AudioManager? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        val focused = focusChange == AudioManager.AUDIOFOCUS_GAIN ||
+            focusChange == AudioManager.AUDIOFOCUS_GAIN_TRANSIENT ||
+            focusChange == AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+        try {
+            nativeSetAudioFocus(focused)
+        } catch (_: UnsatisfiedLinkError) {
+        }
+    }
+
+    override fun getLibraries(): Array<String> = arrayOf("SDL3", "SDL3_ttf", "th18")
+
+    override fun getMainSharedObject(): String =
+        "${getContext()!!.applicationInfo.nativeLibraryDir}/libth18.so"
+
+    override fun getMainFunction(): String = "SDL_main"
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        val dataDir = File(filesDir, Th18LaunchConfig.DATA_RELATIVE_DIR)
+        val saveDir = File(filesDir, Th18LaunchConfig.SAVE_RELATIVE_DIR)
+        FontStore.installInto("th18", filesDir)
+        BundledFont.installInto("th18", BundledFont.TH18_NAME, assets, filesDir)
+        if (!saveDir.isDirectory) {
+            saveDir.mkdirs()
+        }
+        try {
+            System.loadLibrary("SDL3")
+            System.loadLibrary("SDL3_ttf")
+            System.loadLibrary("th18")
+            nativeSetPaths(dataDir.absolutePath, saveDir.absolutePath)
+        } catch (_: UnsatisfiedLinkError) {
+        }
+
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val lp = window.attributes
+            lp.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            window.attributes = lp
+        }
+        applyImmersiveFullscreen()
+
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        requestAudioFocus()
+        attachTouchBoard()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyImmersiveFullscreen()
+        requestAudioFocus()
+    }
+
+    override fun onPause() {
+        touchBoard?.releaseAll()
+        abandonAudioFocus()
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            applyImmersiveFullscreen()
+        } else {
+            touchBoard?.releaseAll()
+        }
+    }
+
+    override fun onDestroy() {
+        abandonAudioFocus()
+        super.onDestroy()
+    }
+
+    private fun attachTouchBoard() {
+        val root = mLayout ?: return
+        val board = Th18TouchBoard(this, readHandedness())
+        board.id = View.generateViewId()
+        touchBoard = board
+        root.addView(
+            board,
+            RelativeLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+    }
+
+    private fun readHandedness(): TouchBoard.Handedness {
+        val stored = getSharedPreferences(TouchPreferences.FILE, MODE_PRIVATE)
+            .getString(TouchPreferences.HANDEDNESS, null)
+        return if (TouchPreferences.isLeftHanded(stored)) {
+            TouchBoard.Handedness.LEFT
+        } else {
+            TouchBoard.Handedness.RIGHT
+        }
+    }
+
+    private fun requestAudioFocus() {
+        val am = audioManager ?: return
+        if (audioFocusRequest == null) {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_GAME)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(attrs)
+                .setOnAudioFocusChangeListener(audioFocusListener)
+                .build()
+        }
+        val result = am.requestAudioFocus(audioFocusRequest!!)
+        try {
+            nativeSetAudioFocus(result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        } catch (_: UnsatisfiedLinkError) {
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        val am = audioManager ?: return
+        audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+        try {
+            nativeSetAudioFocus(false)
+        } catch (_: UnsatisfiedLinkError) {
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applyImmersiveFullscreen() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val controller = window.insetsController
+            if (controller != null) {
+                controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                controller.systemBarsBehavior =
+                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            window.decorView.systemUiVisibility =
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                View.SYSTEM_UI_FLAG_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        }
+    }
+
+    companion object {
+        @JvmStatic
+        fun setNativeTouchVector(x: Float, y: Float) {
+            nativeSetTouchVector(x, y)
+        }
+
+        @JvmStatic
+        fun isInPauseMenu(): Boolean = nativeIsInPauseMenu()
+
+        @JvmStatic
+        fun isInGameplay(): Boolean = nativeIsInGameplay()
+
+        @JvmStatic private external fun nativeSetPaths(dataDir: String, saveDir: String)
+        @JvmStatic private external fun nativeSetAudioFocus(focused: Boolean)
+        @JvmStatic private external fun nativeSetTouchVector(x: Float, y: Float)
+        @JvmStatic private external fun nativeIsInPauseMenu(): Boolean
+        @JvmStatic private external fun nativeIsInGameplay(): Boolean
+    }
+}

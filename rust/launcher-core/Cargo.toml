@@ -1,0 +1,14 @@
+[package]
+name = "launcher-core"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Pure-Rust launcher core, archive/PE/font validators, updater, netplay, translation installer, and touch-board state"
+
+[lib]
+name = "touhou_rust"
+crate-type = ["rlib", "cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+touhou-cp932 = { path = "../touhou-cp932" }

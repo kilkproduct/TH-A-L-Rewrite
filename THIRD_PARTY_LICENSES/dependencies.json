@@ -1,0 +1,275 @@
+{
+  "schema_version": 1,
+  "status_note": "The Android app targets arm64-v8a and integrates the Kotlin/Compose launcher plus 15 native engines covering TH06 through TH20 (TH06-TH17, TH19, TH20 from pinned upstream repositories; TH18 clean-room C++17/SDL3/GLES3 in-tree). Original game data is user-imported only.",
+  "application": {
+    "name": "TH Android Launcher",
+    "repository": "https://github.com/kilkproduct/TH-Android-Launcher",
+    "language": "Kotlin / Rust",
+    "license": "GPL-3.0 (combined work with GPL-3.0 native engines)",
+    "scope": "Jetpack Compose UI, Android SAF/Activity/SDL glue in Kotlin, and pure-std Rust launcher core (libtouhou_rust.so) + build/CI CLI (touhou-tools) for archive/PE/font validation, import planning, updater verification, thcrap overlays, TH09 netplay, CP932 tables, and touch geometry."
+  },
+  "native": {
+    "language": "Rust / C++17 / C++20 / C",
+    "license": "mixed upstream licenses compatible with GPL-3.0 (see dependencies below)",
+    "scope": "libtouhou_rust.so (pure-std Rust PBG3, PBG4, PBGZ, T8PK, THA1, PE32, font, and ZWAV validators + launcher core) plus 15 native arm64-v8a gameplay engines (TH06-TH20) with isolated :thXX processes and private-storage Android adapters."
+  },
+  "dependencies": [
+    {
+      "name": "Android SDK Platform",
+      "version": "36",
+      "license": "Apache-2.0",
+      "status": "CI toolchain pin"
+    },
+    {
+      "name": "Android Build Tools",
+      "version": "36.0.0",
+      "license": "Apache-2.0",
+      "status": "CI toolchain pin"
+    },
+    {
+      "name": "Android NDK",
+      "version": "28.2.13676358",
+      "license": "Apache-2.0",
+      "status": "CI toolchain pin"
+    },
+    {
+      "name": "CMake",
+      "version": "3.22.1",
+      "license": "BSD-3-Clause",
+      "status": "CI toolchain pin"
+    },
+    {
+      "name": "Gradle",
+      "version": "8.13",
+      "license": "Apache-2.0",
+      "status": "CI toolchain pin"
+    },
+    {
+      "name": "Android Gradle Plugin",
+      "version": "8.13.2",
+      "license": "Apache-2.0",
+      "status": "build plugin"
+    },
+    {
+      "name": "Kotlin Gradle Plugin",
+      "version": "2.2.20",
+      "license": "Apache-2.0",
+      "status": "build plugin"
+    },
+    {
+      "name": "Eclipse Temurin JDK",
+      "version": "17.0.16+8",
+      "license": "GPL-2.0-with-classpath-exception",
+      "status": "CI only"
+    },
+    {
+      "name": "JUnit",
+      "version": "4.13.2",
+      "license": "EPL-1.0 OR GPL-2.0-with-classpath-exception",
+      "status": "test dependency; not packaged"
+    },
+    {
+      "name": "actions/checkout",
+      "version": "11d5960a326750d5838078e36cf38b85af677262",
+      "license": "MIT",
+      "status": "GitHub Actions workflow pin"
+    },
+    {
+      "name": "actions/setup-java",
+      "version": "cf277c60eb25467037889841efdb72551f06f6c3",
+      "license": "MIT",
+      "status": "GitHub Actions workflow pin"
+    },
+    {
+      "name": "gradle/actions/setup-gradle",
+      "version": "0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d",
+      "license": "Apache-2.0",
+      "status": "GitHub Actions workflow pin"
+    },
+    {
+      "name": "android-actions/setup-android",
+      "version": "be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd",
+      "license": "MIT",
+      "status": "GitHub Actions workflow pin"
+    },
+    {
+      "name": "actions/upload-artifact",
+      "version": "ea165f8d65b6e75b540449e92b4886f43607fa02",
+      "license": "MIT",
+      "status": "GitHub Actions workflow pin"
+    },
+    {
+      "name": "GensokyoClub/th06",
+      "repository": "https://github.com/GensokyoClub/th06",
+      "version": "1c8ad17d8169ad955c56ee4fb52f86b6f0152e08 (branch portable)",
+      "license": "GPL-3.0",
+      "status": "Pinned TH06 native C++20/SDL2 engine submodule (android/app/src/main/cpp/th06-upstream); built as libth06main.so for arm64-v8a"
+    },
+    {
+      "name": "SDL2 / SDL2_image / SDL2_ttf (with FreeType)",
+      "repository": "https://github.com/libsdl-org/SDL",
+      "version": "SDL2 2.30.9 (c98c4fbff6d8f3016a3ce6685bf8f43433c3efcc), SDL2_image 2.8.2 (abcf63aa71b4e3ac32120fa9870a6500ddcdcc89), SDL2_ttf 2.22.0 (4a318f8dfaa1bb6f10e0c5e54052e25d3c7f3440), FreeType (12c5e620858bd503731091e9371d06c0a3e7c967)",
+      "license": "zlib AND (FTL OR GPL-2.0-or-later)",
+      "status": "Pinned submodules used by TH06, TH10, TH11, TH12, TH15, TH17, and TH20; Android glue converted to Kotlin under org.libsdl.app.sdl2"
+    },
+    {
+      "name": "some100/th07 reallyportable",
+      "repository": "https://github.com/some100/th07",
+      "version": "7f16bd47c81abb3d10865022dcb722cd3e2cfb08",
+      "license": "CC0-1.0",
+      "status": "Pinned TH07 native C++17/SDL3 engine submodule (android/app/src/main/cpp/th07-upstream); built as libmain.so for arm64-v8a"
+    },
+    {
+      "name": "SDL3 / SDL3_image / SDL3_ttf (upstream th07 submodules)",
+      "repository": "https://github.com/libsdl-org/SDL",
+      "version": "SDL3 3.4.12 (f87239e71e42da91ca317a12eefb82cfbf3393eb), SDL3_image 3.4.4 (bec9134a26c7d0f31b36d6083c25296e04cabff5), SDL3_ttf 3.2.2 (a1ce3670aec736ecbf0936c43f2f0cc53aa61e5b)",
+      "license": "zlib",
+      "status": "Pinned nested submodules used by TH07, TH09, TH13, TH14, TH16, TH18, and TH19"
+    },
+    {
+      "name": "FreeType",
+      "repository": "https://github.com/freetype/freetype",
+      "version": "9973564cfa63763a3e4ac67c09147899539b1e07 (2.13.2 line)",
+      "license": "FTL OR GPL-2.0-or-later",
+      "status": "Pinned SDL_ttf submodule compiled for text rendering; notice in FreeType-FTL.txt (this directory)"
+    },
+    {
+      "name": "miniaudio",
+      "repository": "https://github.com/mackron/miniaudio",
+      "version": "0.11.25",
+      "license": "MIT-0 OR Public Domain",
+      "status": "Compiled for Android AAudio/OpenSL ES audio in TH07 and TH09-TH19; notice in miniaudio-MIT-or-PD.txt (this directory)"
+    },
+    {
+      "name": "stb (stb_image & stb_vorbis)",
+      "repository": "https://github.com/nothings/stb",
+      "version": "versions vendored per upstream engine (see engine rows)",
+      "license": "MIT OR Public Domain",
+      "status": "Compiled inside SDL_image and native engines; notices in this directory"
+    },
+    {
+      "name": "M PLUS 1p (MPLUS1p-Regular.ttf)",
+      "repository": "https://github.com/coz-m/MPLUS_FONTS",
+      "version": "0.4.2 (@expo-google-fonts/m-plus-1p, The M+ Project Authors)",
+      "license": "OFL-1.1",
+      "status": "Bundled in the APK at assets/font/, license at assets/licenses/MPLUS1p-OFL-1.1.txt"
+    },
+    {
+      "name": "kauri-off/th08-rs",
+      "repository": "https://github.com/kauri-off/th08-rs",
+      "version": "7eb235211e71de8d48906908195bfd66ca75068d (v0.2.1)",
+      "license": "GPL-3.0-or-later",
+      "status": "Pinned TH08 native Rust engine submodule (android/app/src/main/rust/th08-upstream); built as libth08.so for arm64-v8a"
+    },
+    {
+      "name": "Rust toolchain & TH08 crates (wgpu, winit, cpal, lewton, hound, rustysynth)",
+      "repository": "https://github.com/gfx-rs/wgpu",
+      "version": "Rust 1.98.0 (aarch64-linux-android); crates pinned by Cargo.lock",
+      "license": "MIT OR Apache-2.0",
+      "status": "Compiled into libth08.so via cargo --locked"
+    },
+    {
+      "name": "Ritosa2333/th09",
+      "repository": "https://github.com/Ritosa2333/th09",
+      "version": "e1d44cf4a7eb13eecfacfed5120f112b058d8e7c",
+      "license": "MIT",
+      "status": "Pinned TH09 native C++17 engine submodule (android/app/src/main/cpp/th09-upstream); built as libth09.so for arm64-v8a"
+    },
+    {
+      "name": "saekaze/th10-switch & Ritosa2333/th10 (with Berkeley SoftFloat 3e)",
+      "repository": "https://github.com/saekaze/th10-switch",
+      "version": "a75770404838c71a59c36e1d6d933107f345a72c (1.00a-r7)",
+      "license": "CC0-1.0 AND MIT AND BSD-3-Clause",
+      "status": "Pinned TH10 native C++17 engine submodule (android/app/src/main/cpp/th10-upstream); built as libth10.so for arm64-v8a"
+    },
+    {
+      "name": "saekaze/th11-switch & Ritosa2333/th11",
+      "repository": "https://github.com/saekaze/th11-switch",
+      "version": "085668b174145a96849532f87dc3b6d0f2eb4acf",
+      "license": "CC0-1.0 AND MIT",
+      "status": "Pinned TH11 native C++17 engine submodule (android/app/src/main/cpp/th11-upstream); built as libth11.so for arm64-v8a"
+    },
+    {
+      "name": "saekaze/th12-switch (with Tweet-META / Ritosa2333 core)",
+      "repository": "https://github.com/saekaze/th12-switch",
+      "version": "c13dd01b66f561485b171219031f57148766d7c0",
+      "license": "CC0-1.0 AND MIT",
+      "status": "Pinned TH12 native C++20 engine submodule (android/app/src/main/cpp/th12-upstream); built as libth12.so for arm64-v8a"
+    },
+    {
+      "name": "Ritosa2333/eagler-touhou (ports/th13, ports/th14, ports/th16, ports/th19)",
+      "repository": "https://github.com/Ritosa2333/eagler-touhou",
+      "version": "5f6f3381d3a003490c80ef0d7e0f62db8d57cc7a",
+      "license": "MIT",
+      "status": "Pinned sparse checkout via touhou-tools fetch-eagler-upstream (TH13 core by AgentMystia & YomotsuHisami); built as libth13.so, libth14.so, libth16.so, libth19.so"
+    },
+    {
+      "name": "saekaze/th15-switch",
+      "repository": "https://github.com/saekaze/th15-switch",
+      "version": "8865550470233157283e255abe674bb25ef4c380",
+      "license": "CC0-1.0 AND MIT",
+      "status": "Pinned checkout via touhou-tools fetch-eagler-upstream; built as libth15.so for arm64-v8a"
+    },
+    {
+      "name": "saekaze/th17-switch (with pinned eagler-touhou ports/th17)",
+      "repository": "https://github.com/saekaze/th17-switch",
+      "version": "2b4ade94307ad5787915b1f2cfa50c707f811107 (upstream 61b48d3882fab77fe660871da0d1d8ff04a8937b)",
+      "license": "CC0-1.0 AND MIT",
+      "status": "Pinned checkout via touhou-tools fetch-eagler-upstream; built as libth17.so for arm64-v8a"
+    },
+    {
+      "name": "TH18 Clean-Room Native Android Engine",
+      "repository": "https://github.com/kilkproduct/TH-Android-Launcher",
+      "version": "in-tree (android/app/src/main/cpp/th18)",
+      "license": "GPL-3.0 (combined work)",
+      "status": "Clean-room C++17/SDL3/GLES3 engine reading user-imported THA1 archives and streaming ZWAV BGM; built as libth18.so in :th18"
+    },
+    {
+      "name": "saekaze/th20-switch (with eagler-touhou ports/th20, libdeflate v1.22, zlib 1.3.1, WABT wasm2c, LLVM libc++abi)",
+      "repository": "https://github.com/saekaze/th20-switch",
+      "version": "6b4c9f545a890215e931d5cf750df80952be5c5c (upstream 85941f0d564cf10378d2af6b14d41a000bd27612, libdeflate 2335c047e91cac6fd04cb0fd2769380395149f15)",
+      "license": "CC0-1.0 AND MIT AND zlib AND Apache-2.0-with-LLVM-exception",
+      "status": "Pinned checkout via touhou-tools fetch-eagler-upstream; built as libth20.so for arm64-v8a; notices in th20-saekaze-CC0-MIT.txt, libdeflate-MIT.txt, zlib-1.3.1-zlib.txt, WABT-Apache-2.0.txt, LLVM-Apache-2.0-WITH-LLVM-exception.txt (this directory)"
+    },
+    {
+      "name": "ebiggers/libdeflate",
+      "repository": "https://github.com/ebiggers/libdeflate",
+      "version": "v1.22 (2335c047e91cac6fd04cb0fd2769380395149f15)",
+      "license": "MIT",
+      "status": "Compiled into libth20.so; notice in libdeflate-MIT.txt (this directory)"
+    },
+    {
+      "name": "madler/zlib",
+      "repository": "https://github.com/madler/zlib",
+      "version": "1.3.1 (51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf)",
+      "license": "zlib",
+      "status": "Compiled into libth20.so; notice in zlib-1.3.1-zlib.txt (this directory)"
+    },
+    {
+      "name": "WebAssembly/wabt (wasm2c runtime)",
+      "repository": "https://github.com/WebAssembly/wabt",
+      "version": "pinned inside saekaze/th20-switch (wasm2c)",
+      "license": "Apache-2.0",
+      "status": "wasm-rt compiled into libth20.so; notice in WABT-Apache-2.0.txt (this directory)"
+    },
+    {
+      "name": "llvm/llvm-project (libc++abi / libunwind)",
+      "repository": "https://github.com/llvm/llvm-project",
+      "version": "c13b7485b87909fcf739f62cfa382b55407433c0",
+      "license": "Apache-2.0 WITH LLVM-exception",
+      "status": "Statically linked into libth20.so; notice in LLVM-Apache-2.0-WITH-LLVM-exception.txt (this directory)"
+    },
+    {
+      "name": "Touhou Patch Center (thpatch)",
+      "repository": "https://www.thpatch.net",
+      "version": "on-demand HTTPS fetch from srv.thpatch.net",
+      "license": "CC BY-SA 4.0",
+      "status": "Not bundled; optional user-initiated English translation overlay stored in private app storage"
+    }
+  ],
+  "game_data": {
+    "bundled": false,
+    "downloaded": false,
+    "required_source": "user-selected installation; original Touhou Project game files and artwork belong to Team Shanghai Alice (ZUN)"
+  }
+}
