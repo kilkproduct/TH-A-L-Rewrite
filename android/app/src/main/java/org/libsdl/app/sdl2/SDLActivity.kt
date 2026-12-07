@@ -341,8 +341,7 @@ open class SDLActivity : Activity(), View.OnSystemUiVisibilityChangeListener {
                                     View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
                                     View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
                                     View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
-                                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-                                    View.INVISIBLE
+                                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                                 window.decorView.systemUiVisibility = flags
                                 window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
                                 window.clearFlags(WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN)
@@ -428,8 +427,8 @@ open class SDLActivity : Activity(), View.OnSystemUiVisibilityChangeListener {
 
     open fun setOrientationBis(w: Int, h: Int, resizable: Boolean, hint: String?) {
         val hStr = hint ?: ""
-        var orientationLandscape = -1
-        var orientationPortrait = -1
+        var orientationLandscape = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        var orientationPortrait = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
 
         if (hStr.contains("LandscapeRight") && hStr.contains("LandscapeLeft")) {
             orientationLandscape = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -448,8 +447,8 @@ open class SDLActivity : Activity(), View.OnSystemUiVisibilityChangeListener {
             orientationPortrait = ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
         }
 
-        val isLandscapeAllowed = orientationLandscape != -1
-        val isPortraitAllowed = orientationPortrait != -1
+        val isLandscapeAllowed = orientationLandscape != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        val isPortraitAllowed = orientationPortrait != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
 
         val req = if (!isPortraitAllowed && !isLandscapeAllowed) {
             if (resizable) {

@@ -382,7 +382,7 @@ class HIDDeviceManager private constructor(private val mContext: Context) {
         if (usbDevice != null && usbMgr != null && !usbMgr.hasPermission(usbDevice)) {
             HIDDeviceOpenPending(deviceID)
             try {
-                val flags = if (Build.VERSION.SDK_INT >= 31) 0x02000000 else 0
+                val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
                 if (Build.VERSION.SDK_INT >= 33) {
                     val intent = Intent(ACTION_USB_PERMISSION).setPackage(mContext.packageName)
                     usbMgr.requestPermission(usbDevice, PendingIntent.getBroadcast(mContext, 0, intent, flags))
