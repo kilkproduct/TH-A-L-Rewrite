@@ -1,0 +1,9 @@
+[package]
+name = "touhou-cp932"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Pure-Rust Windows-31J (CP932 / Shift-JIS) to UTF-16 lookup table generator"
+
+[lib]
+path = "src/lib.rs"

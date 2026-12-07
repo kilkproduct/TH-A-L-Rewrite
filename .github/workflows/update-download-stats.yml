@@ -1,0 +1,48 @@
+name: Update Download Stats
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  release:
+    types: [published, edited, deleted]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-download-stats
+  cancel-in-progress: false
+
+jobs:
+  update-stats:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 1
+
+      - name: Install Rust toolchain and run download stats tests
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.98.0 --profile minimal --no-self-update
+          rustup default 1.98.0
+          cargo test --manifest-path rust/Cargo.toml -p touhou-tools download_stats
+
+      - name: Fetch official universal APK download counts from GitHub Releases API
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: cargo run --manifest-path rust/Cargo.toml -p touhou-tools --release -- update-download-stats
+
+      - name: Commit updated stats if changed
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- stats/downloads.json stats/downloads-badge.json README.md; then
+            echo "Download statistics unchanged; nothing to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add stats/downloads.json stats/downloads-badge.json README.md
+          git commit -m "Update cached APK download statistics"
+          git push origin HEAD
